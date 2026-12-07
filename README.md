@@ -41,7 +41,7 @@ targets: [
 
 In Xcode, choose **File > Add Package Dependencies…** and enter `https://github.com/matiaskorhonen/swift-rage.git`.
 
-SwiftPM downloads the XCFramework (about 30 MB) from the GitHub release that matches the version.
+SwiftPM downloads the XCFramework (about 37 MB) from the GitHub release that matches the version.
 
 ## Quick Start
 
@@ -233,12 +233,11 @@ Do this after any change to the Rust code or the UDL, and commit the regenerated
 
 ### Releasing
 
-`Package.swift` must contain the checksum of the release's XCFramework zip before the release is tagged, so releasing takes two steps:
+Run the **Release** workflow on `main` from the Actions tab (or `gh workflow run release.yml -f version=0.3.0`). It builds the XCFramework, runs the tests, and attaches the zip to a draft release. Then it commits the zip's URL and checksum to `Package.swift` (and the version to this README) on `main`, tags that commit, publishes the release, and runs the tests against the published XCFramework.
 
-1. Run the **Release** workflow from the Actions tab (or `gh workflow run release.yml -f version=0.2.0`). It builds the XCFramework, runs the tests, attaches the zip to a draft release for that version, and prints the `ffiReleaseURL` and `ffiReleaseChecksum` lines for `Package.swift` in the run summary.
-2. Update those two lines in `Package.swift`, commit, and push a tag with the version (e.g. `0.2.0`). The tag build checks that the URL and checksum match the draft release's zip, publishes the release, and runs the tests against the published XCFramework.
+The commit and tag are made with a GitHub App's token, so GitHub signs the commit and the push runs CI. The app needs read and write access to Contents on this repository, which needs the variable `RELEASE_APP_CLIENT_ID` (the app's client ID) and the secret `RELEASE_APP_PRIVATE_KEY` (one of its private keys).
 
-If the Rust code changes after step 1, run the workflow again: it replaces the draft's zip.
+The commit fails if `main` moved on after the run started; run the workflow again, and it replaces the draft's zip.
 
 ## Testing
 
