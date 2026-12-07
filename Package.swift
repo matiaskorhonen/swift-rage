@@ -4,8 +4,8 @@ import PackageDescription
 // The Rust FFI library ships as a prebuilt XCFramework, built by
 // scripts/build-xcframework.sh and attached to each GitHub release.
 // The release workflow updates these and checks the checksum.
-let ffiReleaseURL = "https://github.com/matiaskorhonen/swift-rage/releases/download/0.1.1/SwiftRageFFI.xcframework.zip"
-let ffiReleaseChecksum = "85b4d015f28f53ba6f9b415bba68d016d941b996419b8c44d92633d3dc816edc"
+let ffiReleaseURL = "https://github.com/matiaskorhonen/swift-rage/releases/download/0.2.0/SwiftRageFFI.xcframework.zip"
+let ffiReleaseChecksum = "bb12c497f6bf5caf9868a707877b25841257ed3991d7da57be93794ec7dbcc05"
 
 // Set SWIFT_RAGE_LOCAL_FFI=1 to use the XCFramework that scripts/build-xcframework.sh
 // builds in build/, e.g. after changing the Rust code.
