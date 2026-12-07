@@ -823,6 +823,72 @@ internal func FfiConverterTypeSshIdentity_lower(_ value: SshIdentity) -> RustBuf
 }
 
 
+
+internal enum KeyType: Equatable, Hashable {
+    
+    case x25519
+    case postQuantum
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension KeyType: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+internal struct FfiConverterTypeKeyType: FfiConverterRustBuffer {
+    typealias SwiftType = KeyType
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KeyType {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .x25519
+        
+        case 2: return .postQuantum
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: KeyType, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .x25519:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .postQuantum:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+internal func FfiConverterTypeKeyType_lift(_ buf: RustBuffer) throws -> KeyType {
+    return try FfiConverterTypeKeyType.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+internal func FfiConverterTypeKeyType_lower(_ value: KeyType) -> RustBuffer {
+    return FfiConverterTypeKeyType.lower(value)
+}
+
+
+
 internal 
 enum RageError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -855,6 +921,8 @@ enum RageError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
     case SshUnsupportedAlgorithm(message: String)
     
     case SshKeyTooLarge(message: String)
+    
+    case IncompatibleRecipients(message: String)
     
 
     
@@ -941,6 +1009,10 @@ internal struct FfiConverterTypeRageError: FfiConverterRustBuffer {
             message: try FfiConverterString.read(from: &buf)
         )
         
+        case 15: return .IncompatibleRecipients(
+            message: try FfiConverterString.read(from: &buf)
+        )
+        
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -980,6 +1052,8 @@ internal struct FfiConverterTypeRageError: FfiConverterRustBuffer {
             writeInt(&buf, Int32(13))
         case .SshKeyTooLarge(_ /* message is ignored*/):
             writeInt(&buf, Int32(14))
+        case .IncompatibleRecipients(_ /* message is ignored*/):
+            writeInt(&buf, Int32(15))
 
         
         }
@@ -1164,10 +1238,11 @@ internal func encryptFileWithPassphrase(inputPath: String, outputPath: String, p
     )
 }
 }
-internal func generateIdentity()throws  -> Identity  {
+internal func generateIdentity(keyType: KeyType)throws  -> Identity  {
     return try  FfiConverterTypeIdentity_lift(try rustCallWithError(FfiConverterTypeRageError_lift) {
         uniffiCallStatus in
-    uniffi_swift_rage_ffi_fn_func_generate_identity(uniffiCallStatus
+    uniffi_swift_rage_ffi_fn_func_generate_identity(
+        FfiConverterTypeKeyType_lower(keyType),uniffiCallStatus
     )
 })
 }
@@ -1248,7 +1323,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_swift_rage_ffi_checksum_func_encrypt_file_with_passphrase() != 13844) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_swift_rage_ffi_checksum_func_generate_identity() != 34380) {
+    if (uniffi_swift_rage_ffi_checksum_func_generate_identity() != 30980) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_swift_rage_ffi_checksum_func_identity_info() != 49352) {

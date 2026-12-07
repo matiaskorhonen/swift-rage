@@ -53,6 +53,9 @@ pub enum RageError {
     /// The SSH RSA key is larger than 4096 bits.
     #[error("SSH key too large: {0}")]
     SshKeyTooLarge(String),
+    /// Post-quantum recipients were mixed with classic (x25519 or SSH) recipients.
+    #[error("Incompatible recipients: {0}")]
+    IncompatibleRecipients(String),
 }
 
 impl From<io::Error> for RageError {
@@ -61,19 +64,19 @@ impl From<io::Error> for RageError {
     }
 }
 
-/// An x25519 identity (private key), or an unencrypted OpenSSH private key
+/// An x25519 or post-quantum identity (private key), or an unencrypted OpenSSH private key
 #[derive(Clone)]
 pub struct Identity {
     pub key_data: String,
 }
 
-/// An x25519 or SSH recipient (public key)
+/// An x25519, post-quantum or SSH recipient (public key)
 #[derive(Clone)]
 pub struct Recipient {
     pub key_data: String,
 }
 
-/// Public information about an x25519 identity
+/// Public information about a native (x25519 or post-quantum) identity
 pub struct IdentityInfo {
     pub recipient: String,
     pub key_type: String,
@@ -94,49 +97,105 @@ pub struct FileMetadata {
     pub scrypt_work_factor: Option<u8>,
 }
 
-const X25519_IDENTITY_PREFIX: &str = "AGE-SECRET-KEY-";
+/// The type of a native age key
+pub enum KeyType {
+    X25519,
+    PostQuantum,
+}
+
+const X25519_IDENTITY_PREFIX: &str = "AGE-SECRET-KEY-1";
+const PQ_IDENTITY_PREFIX: &str = "AGE-SECRET-KEY-PQ-1";
+const PQ_RECIPIENT_PREFIX: &str = "age1pq1";
 const X25519_KEY_TYPE: &str = "age-x25519";
+const PQ_KEY_TYPE: &str = "age-mlkem768x25519";
 const MAX_RSA_BITS: usize = 4096;
 
 // MARK: - Keys
 
-/// Generate a new x25519 identity
-pub fn generate_identity() -> Result<Identity, RageError> {
-    let identity = age::x25519::Identity::generate();
-    Ok(Identity {
-        key_data: identity.to_string().expose_secret().to_string(),
-    })
+/// A parsed native identity
+enum NativeIdentity {
+    X25519(age::x25519::Identity),
+    PostQuantum(age::pq::Identity),
 }
 
-fn parse_x25519_identity(identity_str: &str) -> Result<age::x25519::Identity, RageError> {
-    identity_str
-        .trim()
-        .parse()
-        .map_err(|e| RageError::InvalidKey(format!("Failed to parse identity: {e}")))
+impl NativeIdentity {
+    fn parse(identity_str: &str) -> Result<Self, RageError> {
+        let identity_str = identity_str.trim();
+        // Bech32 is case-insensitive, but age requires uppercase identities
+        if identity_str.starts_with(PQ_IDENTITY_PREFIX) {
+            identity_str
+                .parse()
+                .map(NativeIdentity::PostQuantum)
+                .map_err(|e| RageError::InvalidKey(format!("Failed to parse identity: {e}")))
+        } else {
+            identity_str
+                .parse()
+                .map(NativeIdentity::X25519)
+                .map_err(|e| RageError::InvalidKey(format!("Failed to parse identity: {e}")))
+        }
+    }
+
+    fn to_identity(&self) -> Identity {
+        let key_data = match self {
+            NativeIdentity::X25519(i) => i.to_string(),
+            NativeIdentity::PostQuantum(i) => i.to_string(),
+        };
+        Identity {
+            key_data: key_data.expose_secret().to_string(),
+        }
+    }
+
+    fn recipient(&self) -> String {
+        match self {
+            NativeIdentity::X25519(i) => i.to_public().to_string(),
+            NativeIdentity::PostQuantum(i) => i.to_public().to_string(),
+        }
+    }
+
+    fn key_type(&self) -> &'static str {
+        match self {
+            NativeIdentity::X25519(_) => X25519_KEY_TYPE,
+            NativeIdentity::PostQuantum(_) => PQ_KEY_TYPE,
+        }
+    }
+
+    fn into_age_identity(self) -> Box<dyn age::Identity> {
+        match self {
+            NativeIdentity::X25519(i) => Box::new(i),
+            NativeIdentity::PostQuantum(i) => Box::new(i),
+        }
+    }
 }
 
-/// Parse an x25519 identity from a string (Bech32 encoded)
+/// Generate a new identity of the given type
+pub fn generate_identity(key_type: KeyType) -> Result<Identity, RageError> {
+    let identity = match key_type {
+        // Classic keys are deprecated upstream, but still needed for interoperability
+        #[allow(deprecated)]
+        KeyType::X25519 => NativeIdentity::X25519(age::x25519::Identity::generate()),
+        KeyType::PostQuantum => NativeIdentity::PostQuantum(age::pq::Identity::generate()),
+    };
+    Ok(identity.to_identity())
+}
+
+/// Parse an x25519 or post-quantum identity from a string (Bech32 encoded)
 pub fn parse_identity(identity_str: String) -> Result<Identity, RageError> {
-    let identity = parse_x25519_identity(&identity_str)?;
-    Ok(Identity {
-        key_data: identity.to_string().expose_secret().to_string(),
-    })
+    Ok(NativeIdentity::parse(&identity_str)?.to_identity())
 }
 
-/// Get the recipient (public key) for an x25519 identity
+/// Get the recipient (public key) for an x25519 or post-quantum identity
 pub fn identity_to_recipient(identity: Identity) -> Result<Recipient, RageError> {
-    let ident = parse_x25519_identity(&identity.key_data)?;
     Ok(Recipient {
-        key_data: ident.to_public().to_string(),
+        key_data: NativeIdentity::parse(&identity.key_data)?.recipient(),
     })
 }
 
-/// Get the recipient and key type for an x25519 identity
+/// Get the recipient and key type for an x25519 or post-quantum identity
 pub fn identity_info(identity: Identity) -> Result<IdentityInfo, RageError> {
-    let ident = parse_x25519_identity(&identity.key_data)?;
+    let ident = NativeIdentity::parse(&identity.key_data)?;
     Ok(IdentityInfo {
-        recipient: ident.to_public().to_string(),
-        key_type: X25519_KEY_TYPE.to_string(),
+        recipient: ident.recipient(),
+        key_type: ident.key_type().to_string(),
     })
 }
 
@@ -214,24 +273,32 @@ fn parse_ssh_age_identity(private_key: &str) -> Result<age::ssh::Identity, RageE
     }
 }
 
-/// Parse an x25519 identity or an unencrypted OpenSSH private key
+/// Parse an x25519 or post-quantum identity, or an unencrypted OpenSSH private key
 fn parse_any_identity(key_data: &str) -> Result<Box<dyn age::Identity>, RageError> {
     let key_data = key_data.trim();
-    if key_data.starts_with(X25519_IDENTITY_PREFIX) {
-        Ok(Box::new(parse_x25519_identity(key_data)?))
+    if key_data.starts_with(X25519_IDENTITY_PREFIX) || key_data.starts_with(PQ_IDENTITY_PREFIX) {
+        Ok(NativeIdentity::parse(key_data)?.into_age_identity())
     } else if key_data.starts_with("-----BEGIN") {
         Ok(Box::new(parse_ssh_age_identity(key_data)?))
     } else {
         Err(RageError::InvalidKey(
-            "Expected an AGE-SECRET-KEY-1... identity or an OpenSSH private key".to_string(),
+            "Expected an AGE-SECRET-KEY-1... or AGE-SECRET-KEY-PQ-1... identity, or an OpenSSH private key"
+                .to_string(),
         ))
     }
 }
 
-/// Parse an x25519 (age1...) or SSH (ssh-ed25519/ssh-rsa) recipient
+/// Parse a post-quantum (age1pq1...), x25519 (age1...) or SSH (ssh-ed25519/ssh-rsa) recipient
+// Classic recipients are deprecated upstream, but still needed for interoperability
+#[allow(deprecated)]
 fn parse_any_recipient(recipient_str: &str) -> Result<Box<dyn age::Recipient + Send>, RageError> {
     let recipient_str = recipient_str.trim();
-    if recipient_str.starts_with("ssh-") {
+    if recipient_str.starts_with(PQ_RECIPIENT_PREFIX) {
+        let recipient: age::pq::Recipient = recipient_str.parse().map_err(|e| {
+            RageError::InvalidRecipient(format!("Failed to parse post-quantum recipient: {e}"))
+        })?;
+        Ok(Box::new(recipient))
+    } else if recipient_str.starts_with("ssh-") {
         let recipient: age::ssh::Recipient = recipient_str.parse().map_err(|e| {
             RageError::InvalidRecipient(format!("Failed to parse SSH recipient: {e:?}"))
         })?;
@@ -244,7 +311,7 @@ fn parse_any_recipient(recipient_str: &str) -> Result<Box<dyn age::Recipient + S
     }
 }
 
-/// Parse a recipient from a string (x25519 Bech32 or an SSH public key)
+/// Parse a recipient from a string (post-quantum or x25519 Bech32, or an SSH public key)
 pub fn parse_recipient(recipient_str: String) -> Result<Recipient, RageError> {
     parse_any_recipient(&recipient_str)?;
     Ok(Recipient {
@@ -432,7 +499,7 @@ fn encrypt_to_path(
     result
 }
 
-/// Encrypt a file to x25519 and/or SSH recipients
+/// Encrypt a file to post-quantum recipients, or to x25519 and/or SSH recipients
 pub fn encrypt_file(
     input_path: String,
     output_path: String,
@@ -453,7 +520,12 @@ pub fn encrypt_file(
     let encryptor = age::Encryptor::with_recipients(
         age_recipients.iter().map(|r| r.as_ref() as &dyn age::Recipient),
     )
-    .map_err(|e| RageError::EncryptionFailed(e.to_string()))?;
+    .map_err(|e| match e {
+        age::EncryptError::IncompatibleRecipients { .. } => {
+            RageError::IncompatibleRecipients(e.to_string())
+        }
+        _ => RageError::EncryptionFailed(e.to_string()),
+    })?;
 
     encrypt_to_path(encryptor, &input_path, &output_path, armor)
 }
@@ -538,7 +610,7 @@ fn decrypt_to_path<R: Read>(
     }
 }
 
-/// Decrypt a file with x25519 and/or SSH identities
+/// Decrypt a file with x25519, post-quantum and/or SSH identities
 pub fn decrypt_file(
     input_path: String,
     identities: Vec<Identity>,

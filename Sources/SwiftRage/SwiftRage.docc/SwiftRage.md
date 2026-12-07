@@ -1,6 +1,6 @@
 # ``SwiftRage``
 
-Encrypt and decrypt files in the age format, with x25519 keys, SSH keys or passphrases.
+Encrypt and decrypt files in the age format, with post-quantum keys, x25519 keys, SSH keys or passphrases.
 
 ## Overview
 

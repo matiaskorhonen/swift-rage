@@ -51,12 +51,12 @@ struct FileMetadataTests {
         let input = try directory.write("metadata", to: "input.txt")
         let x25519File = directory.file("x25519.age")
         let scryptFile = directory.file("scrypt.age")
-        let identity = try AgeIdentity.generate()
+        let identity = try AgeIdentity.generate(keyType: .x25519)
 
         try AgeEncryption.encryptFile(
             inputURL: input,
             outputURL: x25519File,
-            recipients: [identity.toRecipient(), AgeIdentity.generate().toRecipient()],
+            recipients: [identity.toRecipient(), AgeIdentity.generate(keyType: .x25519).toRecipient()],
             armor: armor
         )
         try AgeEncryption.encryptFile(inputURL: input, outputURL: scryptFile, passphrase: "metadata", armor: armor)
