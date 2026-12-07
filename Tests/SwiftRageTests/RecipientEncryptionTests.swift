@@ -12,7 +12,7 @@ struct RecipientEncryptionTests {
         let directory = try TemporaryDirectory()
         let input = try directory.write(plaintext, to: "input.txt")
         let encrypted = directory.file("encrypted.age")
-        let identity = try AgeIdentity.generate()
+        let identity = try AgeIdentity.generate(keyType: .x25519)
 
         try AgeEncryption.encryptFile(
             inputPath: input.path(percentEncoded: false),
@@ -38,7 +38,7 @@ struct RecipientEncryptionTests {
         let directory = try TemporaryDirectory()
         let input = try directory.write(plaintext, to: "input.txt")
         let encrypted = directory.file("encrypted.age")
-        let identity = try AgeIdentity.generate()
+        let identity = try AgeIdentity.generate(keyType: .x25519)
 
         try AgeEncryption.encryptFile(
             inputURL: input,
@@ -58,7 +58,7 @@ struct RecipientEncryptionTests {
         let directory = try TemporaryDirectory()
         let input = try directory.write(plaintext, to: "input.txt")
         let encrypted = directory.file("encrypted.age")
-        let identities = try (0..<3).map { _ in try AgeIdentity.generate() }
+        let identities = try (0..<3).map { _ in try AgeIdentity.generate(keyType: .x25519) }
 
         try AgeEncryption.encryptFile(
             inputURL: input,
@@ -124,7 +124,7 @@ struct RecipientEncryptionTests {
     @Test("Decrypt with mixed x25519 and SSH identities")
     func mixedIdentities() throws {
         let directory = try TemporaryDirectory()
-        let unrelated = try AgeIdentity.generate()
+        let unrelated = try AgeIdentity.generate(keyType: .x25519)
         let x25519 = try AgeIdentity.parse(Fixtures.string("x25519-identity.txt"))
         let ed25519 = try AgeSSHIdentity.parse(Fixtures.string("ed25519"))
         let rsa = try AgeSSHIdentity.parse(Fixtures.string("rsa2048"))
@@ -164,7 +164,7 @@ struct RecipientEncryptionTests {
 
     @Test("Wrong identity throws noMatchingIdentity")
     func wrongIdentity() throws {
-        let unrelated = try AgeIdentity.generate()
+        let unrelated = try AgeIdentity.generate(keyType: .x25519)
         let ed25519 = try AgeSSHIdentity.parse(Fixtures.string("ed25519"))
 
         expectAgeError(.noMatchingIdentity) {
@@ -194,7 +194,7 @@ struct RecipientEncryptionTests {
 
     @Test("Passphrase-encrypted file with identities throws encryptedWithPassphrase")
     func passphraseFileWithIdentities() throws {
-        let identity = try AgeIdentity.generate()
+        let identity = try AgeIdentity.generate(keyType: .x25519)
 
         expectAgeError(.encryptedWithPassphrase) {
             try AgeDecryption.decryptFile(inputURL: Fixtures.url("scrypt.age.txt"), identities: [identity])
@@ -204,7 +204,7 @@ struct RecipientEncryptionTests {
     @Test("Non-age input throws malformedInput")
     func malformedInput() throws {
         let directory = try TemporaryDirectory()
-        let identity = try AgeIdentity.generate()
+        let identity = try AgeIdentity.generate(keyType: .x25519)
         let inputs = [
             try directory.write("This is not an age file, it is just some text that is long enough.", to: "text"),
             try directory.write("-----BEGIN AGE ENCRYPTED FILE-----\nnot base64!\n-----END AGE ENCRYPTED FILE-----\n", to: "armor"),
@@ -223,7 +223,7 @@ struct RecipientEncryptionTests {
         let directory = try TemporaryDirectory()
         let input = try directory.write(String(repeating: "secret ", count: 20_000), to: "input.txt")
         let encrypted = directory.file("encrypted.age")
-        let identity = try AgeIdentity.generate()
+        let identity = try AgeIdentity.generate(keyType: .x25519)
         try AgeEncryption.encryptFile(inputURL: input, outputURL: encrypted, recipients: [identity.toRecipient()])
 
         let data = try Data(contentsOf: encrypted)
@@ -257,7 +257,7 @@ struct RecipientEncryptionTests {
     @Test("Missing input file throws io")
     func missingInput() throws {
         let directory = try TemporaryDirectory()
-        let identity = try AgeIdentity.generate()
+        let identity = try AgeIdentity.generate(keyType: .x25519)
 
         expectAgeError(.io) {
             try AgeDecryption.decryptFile(inputURL: directory.file("missing.age"), identities: [identity])
@@ -273,7 +273,7 @@ struct RecipientEncryptionTests {
 
     @Test("Non-file URLs throw io")
     func nonFileURL() throws {
-        let identity = try AgeIdentity.generate()
+        let identity = try AgeIdentity.generate(keyType: .x25519)
         let webURL = try #require(URL(string: "https://example.com/file.age"))
 
         expectAgeError(.io) { try AgeDecryption.decryptFile(inputURL: webURL, identities: [identity]) }
@@ -287,7 +287,7 @@ struct RecipientEncryptionTests {
         let encrypted = directory.file("large.age")
         let bytes = Data((0..<(5 * 1024 * 1024)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
         try bytes.write(to: input)
-        let identity = try AgeIdentity.generate()
+        let identity = try AgeIdentity.generate(keyType: .x25519)
 
         try AgeEncryption.encryptFile(inputURL: input, outputURL: encrypted, recipients: [identity.toRecipient()])
         let decrypted = try AgeDecryption.decryptFile(

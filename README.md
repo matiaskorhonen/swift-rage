@@ -4,6 +4,7 @@ A Swift 6 wrapper for the Rust implementation of [Age](https://github.com/str4d/
 
 ## Features
 
+- **Post-quantum keys**: hybrid ML-KEM-768 + X25519 identities (`AGE-SECRET-KEY-PQ-1...`) and recipients (`age1pq1...`), interoperable with age 1.3+ and rage 0.13+
 - **x25519 key-based encryption** with support for multiple recipients
 - **SSH keys**: encrypt to `ssh-ed25519` and `ssh-rsa` public keys, and decrypt with OpenSSH private keys, including passphrase-protected ones
 - **Passphrase-based encryption**, with a configurable scrypt work factor limit
@@ -49,14 +50,14 @@ SwiftPM downloads the XCFramework (about 30 MB) from the GitHub release that mat
 ```swift
 import SwiftRage
 
-// Generate a new identity (private key)
+// Generate a new post-quantum identity (private key)
 let identity = try AgeIdentity.generate()
-print("Identity (keep secret): \(identity.keyData)")
+print("Identity (keep secret): \(identity.keyData)") // "AGE-SECRET-KEY-PQ-1..."
 
 // Get the corresponding recipient (public key)
 let info = try identity.info()
-print("Recipient (share this): \(info.recipient)") // "age1..."
-print("Key type: \(info.keyType)")                 // "age-x25519"
+print("Recipient (share this): \(info.recipient)") // "age1pq1..."
+print("Key type: \(info.keyType)")                 // "age-mlkem768x25519"
 
 // Encrypt a file
 try AgeEncryption.encryptFile(
@@ -73,6 +74,8 @@ let decryptedURL = try AgeDecryption.decryptFile(
     outputDirectory: destinationDirectory
 )
 ```
+
+`AgeIdentity.generate()` makes post-quantum identities, like `age-keygen` and `rage-keygen`. Use `AgeIdentity.generate(keyType: .x25519)` for a classic x25519 identity (`AGE-SECRET-KEY-1...`, `age1...`), for example to share files with SSH recipients or older age clients. Post-quantum recipients can't be mixed with x25519 or SSH recipients in one file: age refuses, and encryption throws `incompatibleRecipients`. Decryption accepts any mix of identities.
 
 Every encryption and decryption method also has a `String` path variant (`inputPath:`, `outputPath:`).
 
@@ -194,6 +197,7 @@ do {
 | `sshWrongPassphrase` | The SSH key's passphrase is wrong |
 | `sshUnsupportedAlgorithm` | The SSH key is neither ed25519 nor RSA |
 | `sshKeyTooLarge` | The SSH RSA key is larger than 4096 bits |
+| `incompatibleRecipients` | Post-quantum recipients were mixed with x25519 or SSH recipients |
 
 ## Architecture
 

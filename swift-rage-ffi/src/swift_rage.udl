@@ -14,6 +14,12 @@ enum RageError {
   "SshWrongPassphrase",
   "SshUnsupportedAlgorithm",
   "SshKeyTooLarge",
+  "IncompatibleRecipients",
+};
+
+enum KeyType {
+  "X25519",
+  "PostQuantum",
 };
 
 dictionary Identity {
@@ -44,7 +50,7 @@ dictionary FileMetadata {
 
 namespace swift_rage {
   [Throws=RageError]
-  Identity generate_identity();
+  Identity generate_identity(KeyType key_type);
 
   [Throws=RageError]
   Identity parse_identity(string identity_str);

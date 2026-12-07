@@ -46,6 +46,11 @@ public struct AgeError: Error, Sendable, Hashable, CustomStringConvertible, Loca
         case sshUnsupportedAlgorithm
         /// The SSH RSA key is larger than 4096 bits.
         case sshKeyTooLarge
+        /// Post-quantum recipients were mixed with classic x25519 or SSH recipients.
+        ///
+        /// A file encrypted to a mix could be decrypted by breaking the classic keys, so age
+        /// refuses to create one.
+        case incompatibleRecipients
     }
 
     /// The kind of failure.
@@ -82,6 +87,7 @@ extension AgeError {
         case .SshWrongPassphrase(let message): self.init(code: .sshWrongPassphrase, message: message)
         case .SshUnsupportedAlgorithm(let message): self.init(code: .sshUnsupportedAlgorithm, message: message)
         case .SshKeyTooLarge(let message): self.init(code: .sshKeyTooLarge, message: message)
+        case .IncompatibleRecipients(let message): self.init(code: .incompatibleRecipients, message: message)
         }
     }
 }
@@ -110,34 +116,55 @@ fileprivate func filePath(of url: URL) throws -> String {
 /// Pass any mix of identities to ``AgeDecryption/decryptFile(inputPath:identities:outputDirectory:)``.
 /// Only the types in this package conform to this protocol.
 public protocol AgeDecryptionIdentity: Sendable {
-    /// The secret key text handed to age: an `AGE-SECRET-KEY-1...` string, or an
-    /// unencrypted OpenSSH private key.
+    /// The secret key text handed to age: an `AGE-SECRET-KEY-1...` or `AGE-SECRET-KEY-PQ-1...`
+    /// string, or an unencrypted OpenSSH private key.
     ///
     /// This value must be kept secret.
     var identityString: String { get }
 }
 
-/// Represents an Age x25519 identity (private key).
+/// Represents a native age identity (private key): classic x25519, or hybrid post-quantum.
 ///
 /// An identity is used to decrypt files that were encrypted for the corresponding recipient (public key).
+///
+/// Post-quantum identities use ML-KEM-768 combined with X25519, so files encrypted to them stay
+/// safe even against a future quantum computer. Their recipients can't be mixed with x25519 or
+/// SSH recipients in one file.
 ///
 /// ## Topics
 ///
 /// ### Creating Identities
-/// - ``generate()``
+/// - ``generate(keyType:)``
 /// - ``parse(_:)``
+/// - ``KeyType``
 ///
 /// ### Getting the Public Key
 /// - ``toRecipient()``
 /// - ``info()``
 public struct AgeIdentity: AgeDecryptionIdentity, Hashable {
+    /// The type of a native age key.
+    public enum KeyType: Sendable, Hashable, CaseIterable {
+        /// A classic X25519 key: `AGE-SECRET-KEY-1...` and `age1...`.
+        case x25519
+        /// A hybrid post-quantum ML-KEM-768 + X25519 key: `AGE-SECRET-KEY-PQ-1...` and `age1pq1...`.
+        case postQuantum
+    }
+
     /// The Bech32-encoded string representation of this identity.
     ///
     /// This value should be kept secret as it allows decrypting files.
     public let keyData: String
 
-    /// Generates a new random x25519 identity.
+    /// The type of this identity.
+    public var keyType: KeyType {
+        keyData.hasPrefix("AGE-SECRET-KEY-PQ-") ? .postQuantum : .x25519
+    }
+
+    /// Generates a new random identity.
     ///
+    /// - Parameter keyType: The type of key to generate. Defaults to ``KeyType/postQuantum``,
+    ///   like age and rage. Use ``KeyType/x25519`` only when files must also be encrypted to
+    ///   x25519 or SSH recipients, or read by age clients without post-quantum support.
     /// - Returns: A new Age identity.
     /// - Throws: ``AgeError`` if the identity generation fails.
     ///
@@ -145,17 +172,24 @@ public struct AgeIdentity: AgeDecryptionIdentity, Hashable {
     ///
     /// ```swift
     /// let identity = try AgeIdentity.generate()
-    /// print("Generated identity: \(identity.keyData)")
+    /// print("Generated identity: \(identity.keyData)") // "AGE-SECRET-KEY-PQ-1..."
+    ///
+    /// let classic = try AgeIdentity.generate(keyType: .x25519) // "AGE-SECRET-KEY-1..."
     /// ```
-    public static func generate() throws -> AgeIdentity {
-        AgeIdentity(identity: try ffi { try generateIdentity() })
+    public static func generate(keyType: KeyType = .postQuantum) throws -> AgeIdentity {
+        let ffiKeyType: SwiftRage.KeyType = switch keyType {
+        case .x25519: .x25519
+        case .postQuantum: .postQuantum
+        }
+        return AgeIdentity(identity: try ffi { try generateIdentity(keyType: ffiKeyType) })
     }
 
-    /// Parses an x25519 identity from a Bech32-encoded string.
+    /// Parses an x25519 or post-quantum identity from a Bech32-encoded string.
     ///
     /// Leading and trailing whitespace is ignored.
     ///
-    /// - Parameter identityString: The Bech32-encoded identity string (starts with "AGE-SECRET-KEY-").
+    /// - Parameter identityString: The Bech32-encoded identity string (starts with "AGE-SECRET-KEY-1"
+    ///   or "AGE-SECRET-KEY-PQ-1").
     /// - Returns: The parsed Age identity.
     /// - Throws: ``AgeError`` with code ``AgeError/Code/invalidKey`` if the identity string is invalid.
     ///
@@ -194,8 +228,8 @@ public struct AgeIdentity: AgeDecryptionIdentity, Hashable {
     ///
     /// ```swift
     /// let info = try AgeIdentity.parse(identityString).info()
-    /// print(info.recipient) // "age1..."
-    /// print(info.keyType)   // "age-x25519"
+    /// print(info.recipient) // "age1..." or "age1pq1..."
+    /// print(info.keyType)   // "age-x25519" or "age-mlkem768x25519"
     /// ```
     public func info() throws -> AgeIdentityInfo {
         let info = try ffi { try identityInfo(identity: ffiIdentity) }
@@ -216,10 +250,14 @@ public struct AgeIdentityInfo: Sendable, Hashable {
     /// The key type label of x25519 identities.
     public static let x25519KeyType = "age-x25519"
 
-    /// The Bech32-encoded recipient (public key), starting with "age1".
+    /// The key type label of hybrid post-quantum (ML-KEM-768 + X25519) identities.
+    public static let postQuantumKeyType = "age-mlkem768x25519"
+
+    /// The Bech32-encoded recipient (public key), starting with "age1", or "age1pq1" for
+    /// post-quantum identities.
     public let recipient: String
 
-    /// The key type label, ``x25519KeyType``.
+    /// The key type label, ``x25519KeyType`` or ``postQuantumKeyType``.
     public let keyType: String
 }
 
@@ -294,7 +332,7 @@ public struct AgeSSHIdentity: AgeDecryptionIdentity, Hashable {
     public var identityString: String { privateKey }
 }
 
-/// Represents an Age recipient (public key): x25519 or SSH.
+/// Represents an Age recipient (public key): post-quantum, x25519 or SSH.
 ///
 /// A recipient is used to encrypt files. Anyone with the corresponding identity can decrypt them.
 ///
@@ -308,8 +346,8 @@ public struct AgeRecipient: Sendable, Hashable {
     /// This value can be safely shared with others who want to send you encrypted files.
     public let keyData: String
 
-    /// Parses a recipient: an x25519 recipient (starts with "age1"), or an SSH public key
-    /// (starts with "ssh-ed25519 " or "ssh-rsa ").
+    /// Parses a recipient: a post-quantum recipient (starts with "age1pq1"), an x25519 recipient
+    /// (starts with "age1"), or an SSH public key (starts with "ssh-ed25519 " or "ssh-rsa ").
     ///
     /// - Parameter recipientString: The recipient string.
     /// - Returns: The parsed Age recipient.
@@ -318,7 +356,7 @@ public struct AgeRecipient: Sendable, Hashable {
     /// ## Example
     ///
     /// ```swift
-    /// let recipient = try AgeRecipient.parse("age1...")
+    /// let recipient = try AgeRecipient.parse("age1pq1...")
     /// let sshRecipient = try AgeRecipient.parse(sshIdentity.publicKey)
     /// ```
     public static func parse(_ recipientString: String) throws -> AgeRecipient {
@@ -480,7 +518,8 @@ fileprivate func ffiDecryptFile(
 public enum AgeEncryption {
     /// Encrypts a file for one or more recipients.
     ///
-    /// Recipients can be any mix of x25519 and SSH recipients.
+    /// Recipients can be any mix of x25519 and SSH recipients, or only post-quantum recipients.
+    /// Mixing post-quantum and classic recipients throws ``AgeError/Code/incompatibleRecipients``.
     ///
     /// - Parameters:
     ///   - inputPath: Path to the plaintext input file.

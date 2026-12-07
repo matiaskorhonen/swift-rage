@@ -15,7 +15,7 @@ struct IdentityTests {
 
     @Test("Parse identity from string")
     func parseIdentity() throws {
-        let generated = try AgeIdentity.generate()
+        let generated = try AgeIdentity.generate(keyType: .x25519)
         let parsed = try AgeIdentity.parse(generated.keyData)
 
         #expect(parsed == generated)
@@ -30,7 +30,7 @@ struct IdentityTests {
 
     @Test("Convert identity to recipient")
     func identityToRecipient() throws {
-        let recipient = try AgeIdentity.generate().toRecipient()
+        let recipient = try AgeIdentity.generate(keyType: .x25519).toRecipient()
 
         #expect(recipient.keyData.hasPrefix("age1"))
     }
@@ -48,7 +48,7 @@ struct IdentityTests {
 
     @Test("Parse recipient from string")
     func parseRecipient() throws {
-        let recipient = try AgeIdentity.generate().toRecipient()
+        let recipient = try AgeIdentity.generate(keyType: .x25519).toRecipient()
         let parsed = try AgeRecipient.parse(recipient.keyData)
 
         #expect(parsed == recipient)
@@ -78,7 +78,7 @@ struct IdentityTests {
 
     @Test("Values can be sent across concurrency domains")
     func sendable() async throws {
-        let identity = try AgeIdentity.generate()
+        let identity = try AgeIdentity.generate(keyType: .x25519)
         let recipient = try identity.toRecipient()
         let sshIdentity = try AgeSSHIdentity.parse(Fixtures.string("ed25519"))
         let metadata = try AgeFileMetadata.parse(filePath: Fixtures.path("x25519.age.txt"))
