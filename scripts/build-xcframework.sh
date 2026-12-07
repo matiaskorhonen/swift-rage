@@ -30,6 +30,8 @@ run_cargo() {
         ${CARGO_HOME:+CARGO_HOME="$CARGO_HOME"} \
         ${RUSTUP_HOME:+RUSTUP_HOME="$RUSTUP_HOME"} \
         ${RUSTUP_TOOLCHAIN:+RUSTUP_TOOLCHAIN="$RUSTUP_TOOLCHAIN"} \
+        ${CARGO_INCREMENTAL:+CARGO_INCREMENTAL="$CARGO_INCREMENTAL"} \
+        ${CARGO_TERM_COLOR:+CARGO_TERM_COLOR="$CARGO_TERM_COLOR"} \
         CARGO_TARGET_DIR="$CARGO_TARGET_DIR" \
         cargo "$@"
 }
@@ -41,16 +43,21 @@ for target in "${TARGETS[@]}"; do
     fi
 done
 
+# One cargo invocation for all targets, so that build scripts and proc-macros are
+# built once and the targets compile in parallel.
+echo "==> Building swift-rage-ffi for ${TARGETS[*]}"
+target_args=()
 for target in "${TARGETS[@]}"; do
-    echo "==> Building swift-rage-ffi for $target"
-    run_cargo build --release --locked -p swift-rage-ffi --target "$target"
+    target_args+=(--target "$target")
 done
+run_cargo build --release --locked -p swift-rage-ffi "${target_args[@]}"
 
 rm -rf "$BUILD_DIR"
-mkdir -p "$BUILD_DIR/macos" "$BUILD_DIR/ios" "$BUILD_DIR/ios-simulator" "$BUILD_DIR/bindings"
+mkdir -p "$BUILD_DIR/macos" "$BUILD_DIR/ios" "$BUILD_DIR/ios-simulator" "$BUILD_DIR/bindings" "$BUILD_DIR/stripped"
 
+# bindings-gen runs once, so build it unoptimised
 echo "==> Generating Swift bindings"
-run_cargo run --release --locked -p bindings-gen -- \
+run_cargo run --locked -p bindings-gen -- \
     "$ROOT/swift-rage-ffi/src/swift_rage.udl" "$BUILD_DIR/bindings"
 
 # Keep the generated FFI layer out of SwiftRage's public API
@@ -65,21 +72,30 @@ mkdir -p "$HEADERS_DIR/$MODULE_NAME"
 cp "$BUILD_DIR/bindings/$MODULE_NAME.h" "$HEADERS_DIR/$MODULE_NAME/"
 cp "$BUILD_DIR/bindings/$MODULE_NAME.modulemap" "$HEADERS_DIR/$MODULE_NAME/module.modulemap"
 
+# Debug info (mostly from Rust's standard library) is over half of the libraries' size.
+# strip is slow on these archives, so strip the per-target libraries in parallel.
+# (Cargo's `strip` profile setting doesn't apply to static libraries.)
+echo "==> Stripping debug info"
+strip_pids=()
+for target in "${TARGETS[@]}"; do
+    # strip warns about every object file that has nothing to strip
+    strip -S -o "$BUILD_DIR/stripped/$target.a" "$CARGO_TARGET_DIR/$target/release/$LIB_NAME" 2>/dev/null &
+    strip_pids+=($!)
+done
+for pid in "${strip_pids[@]}"; do
+    wait "$pid"
+done
+
 echo "==> Creating universal libraries"
-cp "$CARGO_TARGET_DIR/aarch64-apple-ios/release/$LIB_NAME" "$BUILD_DIR/ios/$LIB_NAME"
+cp "$BUILD_DIR/stripped/aarch64-apple-ios.a" "$BUILD_DIR/ios/$LIB_NAME"
 lipo -create \
-    "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/$LIB_NAME" \
-    "$CARGO_TARGET_DIR/x86_64-apple-darwin/release/$LIB_NAME" \
+    "$BUILD_DIR/stripped/aarch64-apple-darwin.a" \
+    "$BUILD_DIR/stripped/x86_64-apple-darwin.a" \
     -output "$BUILD_DIR/macos/$LIB_NAME"
 lipo -create \
-    "$CARGO_TARGET_DIR/aarch64-apple-ios-sim/release/$LIB_NAME" \
-    "$CARGO_TARGET_DIR/x86_64-apple-ios/release/$LIB_NAME" \
+    "$BUILD_DIR/stripped/aarch64-apple-ios-sim.a" \
+    "$BUILD_DIR/stripped/x86_64-apple-ios.a" \
     -output "$BUILD_DIR/ios-simulator/$LIB_NAME"
-
-# Debug info (mostly from Rust's standard library) is over half of the libraries' size
-for platform in macos ios ios-simulator; do
-    strip -S "$BUILD_DIR/$platform/$LIB_NAME"
-done
 
 echo "==> Creating $FRAMEWORK_NAME.xcframework"
 xcodebuild -create-xcframework \
