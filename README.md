@@ -249,7 +249,12 @@ The SSH key fixtures and some encrypted files in `Tests/SwiftRageTests/Fixtures`
 
 ## License
 
-This project is licensed under the same terms as the underlying age library.
+This project is licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option, the same terms as the underlying age library.
 
 ## Acknowledgments
 
