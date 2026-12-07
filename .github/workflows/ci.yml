@@ -6,6 +6,15 @@ on:
   pull_request:
     branches: [ main ]
 
+# Stop superseded runs on pull requests, but let every push to main finish
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
 jobs:
   test:
     name: Build and Test
@@ -23,16 +32,12 @@ jobs:
         targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
 
     - name: Cache Rust dependencies
-      uses: actions/cache@v5
+      uses: Swatinem/rust-cache@v2
       with:
-        path: |
-          ~/.cargo/registry/index/
-          ~/.cargo/registry/cache/
-          ~/.cargo/git/db/
-          target/
-        key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-cargo-
+        # Shared by CI and the release build
+        shared-key: xcframework
+        # Only main saves the cache, so pull requests don't evict it
+        save-if: ${{ github.ref == 'refs/heads/main' }}
 
     - name: Build the XCFramework
       run: scripts/build-xcframework.sh

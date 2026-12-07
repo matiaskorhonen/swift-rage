@@ -19,6 +19,8 @@ on:
 
 env:
   ZIP_NAME: SwiftRageFFI.xcframework.zip
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
 
 jobs:
   build:
@@ -36,6 +38,14 @@ jobs:
       uses: dtolnay/rust-toolchain@stable
       with:
         targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+
+    # Restores the cache that CI saves on main; releases don't save their own
+    - name: Cache Rust dependencies
+      uses: Swatinem/rust-cache@v2
+      with:
+        # Shared by CI and the release build
+        shared-key: xcframework
+        save-if: false
 
     - name: Build the XCFramework
       run: scripts/build-xcframework.sh

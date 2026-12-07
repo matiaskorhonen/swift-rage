@@ -4,4 +4,4 @@ resolver = "2"
 
 [workspace.dependencies]
 age = { version = "0.13", features = ["armor", "ssh"] }
-uniffi = { version = "0.32", features = ["bindgen"] }
+uniffi = "0.32"
